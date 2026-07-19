@@ -7,7 +7,11 @@ import re
 from typing import Dict, List, Optional
 
 import cv2
-import fitz
+try:
+    import fitz
+    FITZ_AVAILABLE = True
+except ImportError:
+    FITZ_AVAILABLE = False
 import numpy as np
 
 from ocr_module import extract_text_from_image
@@ -21,7 +25,7 @@ def extract_ocr_text_from_image(image_input, config_mode: str = "medical") -> st
         return ""
 
 
-def _pixmap_to_bgr(pix: fitz.Pixmap) -> np.ndarray:
+def _pixmap_to_bgr(pix) -> np.ndarray:
     img = np.frombuffer(pix.samples, dtype=np.uint8)
     img = img.reshape(pix.height, pix.width, pix.n)
     if pix.n == 4:
@@ -35,6 +39,9 @@ def extract_ocr_text_from_pdf(
     dpi: int = 200,
     config_mode: str = "medical",
 ) -> str:
+    if not FITZ_AVAILABLE:
+        print("⚠️  PyMuPDF/fitz not available. OCR text extraction from PDF skipped.")
+        return ""
     try:
         doc = fitz.open(pdf_path)
     except Exception:
@@ -57,6 +64,9 @@ def extract_ocr_text_from_pdf(
 
 
 def extract_embedded_text(pdf_path: str, max_chars: int = 4000) -> str:
+    if not FITZ_AVAILABLE:
+        print("⚠️  PyMuPDF/fitz not available. Embedded text extraction skipped.")
+        return ""
     try:
         doc = fitz.open(pdf_path)
     except Exception:

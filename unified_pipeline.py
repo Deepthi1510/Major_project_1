@@ -40,6 +40,8 @@ from modules.fusion import (
     build_explanation,
     compute_weighted_fusion,
     NEUTRAL_SCORE,
+    FUSION_WEIGHTS_IMAGE_DIGITAL,
+    FUSION_WEIGHTS_IMAGE_HANDWRITTEN,
 )
 
 # ====== IMPORT EXISTING MODULES ======
@@ -280,16 +282,26 @@ def _aggregate_page_image_score(pages: List[Dict[str, Any]]) -> float:
     return float(np.mean(scores)) if scores else NEUTRAL_SCORE
 
 
-def _process_scanned_page(image_path: str) -> Dict[str, Any]:
-    image_analysis = analyze_image(image_path)
+def _process_scanned_page(image_path: str, document_type: Optional[str] = None) -> Dict[str, Any]:
+    image_analysis = analyze_image(image_path, document_type)
     module_scores = {
         "image": float(image_analysis.get("image_score", NEUTRAL_SCORE)),
         "ocr": NEUTRAL_SCORE,
         "metadata": NEUTRAL_SCORE,
         "structure": NEUTRAL_SCORE,
     }
-    hard_flags = _build_hard_flags(metadata_analysis)
-    fusion = compute_weighted_fusion(module_scores, hard_flags=hard_flags)
+    
+    # Page level does not have PDF-level metadata analysis.
+    # Redundant page-level check removed to fix NameError.
+    hard_flags = {}
+    
+    doc_type = image_analysis.get("document_type", "printed")
+    if doc_type == "handwritten":
+        weights = FUSION_WEIGHTS_IMAGE_HANDWRITTEN
+    else:
+        weights = FUSION_WEIGHTS_IMAGE_DIGITAL
+        
+    fusion = compute_weighted_fusion(module_scores, weights=weights, hard_flags=hard_flags)
 
     return {
         "status": fusion["status"],
@@ -304,7 +316,7 @@ def _process_scanned_page(image_path: str) -> Dict[str, Any]:
 
 # ====== IMAGE PROCESSING PIPELINE ======
 
-def _process_image(image_path: str) -> Dict[str, Any]:
+def _process_image(image_path: str, document_type: Optional[str] = None) -> Dict[str, Any]:
     """
     Complete image analysis pipeline.
     
@@ -317,6 +329,7 @@ def _process_image(image_path: str) -> Dict[str, Any]:
     
     Args:
         image_path: Path to image file
+        document_type: Selected style (handwritten or printed)
     
     Returns:
         Image analysis result dictionary
@@ -341,10 +354,12 @@ def _process_image(image_path: str) -> Dict[str, Any]:
             "status": "success",
         }
 
-        image_analysis = analyze_image(image_path)
+        image_analysis = analyze_image(image_path, document_type)
         result["models"] = image_analysis.get("models", {})
         result["anomalies"] = image_analysis.get("anomalies")
         result["heatmap_path"] = image_analysis.get("heatmap_path")
+        result["document_type"] = image_analysis.get("document_type", "printed")
+        result["handwriting_probability"] = image_analysis.get("handwriting_probability", 0.0)
 
         print("  📄 Extracting text (OCR)...")
         ocr_text = extract_ocr_text_from_image(image_path, config_mode="medical")
@@ -361,7 +376,29 @@ def _process_image(image_path: str) -> Dict[str, Any]:
             "structure": NEUTRAL_SCORE,
         }
 
-        fusion = compute_weighted_fusion(module_scores)
+        doc_type = image_analysis.get("document_type", "printed")
+        if doc_type == "handwritten":
+            weights = FUSION_WEIGHTS_IMAGE_HANDWRITTEN
+            weights_profile_name = "IMAGE_HANDWRITTEN"
+        else:
+            weights = FUSION_WEIGHTS_IMAGE_DIGITAL
+            weights_profile_name = "IMAGE_DIGITAL"
+
+        fusion = compute_weighted_fusion(module_scores, weights=weights)
+        
+        forgery_score = result["models"].get("forgery")
+        comofod_score = result["models"].get("comofod")
+        embedding_score = result["models"].get("embedding")
+        
+        print(
+            f"\n[FUSION]\n"
+            f"Forgery Score     : {forgery_score if forgery_score is not None else 'None'}\n"
+            f"CoMoFoD Score     : {comofod_score if comofod_score is not None else 'Skipped'}\n"
+            f"Embedding Score   : {embedding_score if embedding_score is not None else 'None'}\n"
+            f"Final Image Score : {module_scores.get('image', 0.5):.4f}\n"
+            f"Fusion Profile    : {weights_profile_name}\n"
+            f"Final Score       : {fusion['final_score']:.4f}\n"
+        )
         result["module_scores"] = module_scores
         result["contribution"] = fusion["contribution"]
         result["final_score"] = fusion["final_score"]
@@ -440,7 +477,24 @@ def _process_scanned_pdf(
     }
 
     hard_flags = _build_hard_flags(metadata_analysis)
-    fusion = compute_weighted_fusion(module_scores, hard_flags=hard_flags)
+    
+    # Dynamic fusion weights selection for scanned PDFs
+    any_handwritten = any(page.get("document_type") == "handwritten" for page in pages_data)
+    if any_handwritten:
+        weights = FUSION_WEIGHTS_IMAGE_HANDWRITTEN
+        weights_profile_name = "IMAGE_HANDWRITTEN"
+    else:
+        weights = FUSION_WEIGHTS_PDF
+        weights_profile_name = "PDF"
+        
+    fusion = compute_weighted_fusion(module_scores, weights=weights, hard_flags=hard_flags)
+    
+    print(
+        f"\n[FUSION (Scanned PDF)]\n"
+        f"Final Image Score : {module_scores.get('image', 0.5):.4f}\n"
+        f"Fusion Profile    : {weights_profile_name}\n"
+        f"Final Score       : {fusion['final_score']:.4f}\n"
+    )
 
     result["module_scores"] = module_scores
     result["contribution"] = fusion["contribution"]
@@ -565,7 +619,7 @@ def _process_digital_pdf(
     return result
 
 
-def _process_pdf(pdf_path: str) -> Dict[str, Any]:
+def _process_pdf(pdf_path: str, document_type: Optional[str] = None) -> Dict[str, Any]:
     """
     Complete PDF analysis pipeline.
     
@@ -573,6 +627,7 @@ def _process_pdf(pdf_path: str) -> Dict[str, Any]:
     
     Args:
         pdf_path: Path to PDF file
+        document_type: Selected style (handwritten or printed)
     
     Returns:
         PDF analysis result dictionary
@@ -601,8 +656,8 @@ def _process_pdf(pdf_path: str) -> Dict[str, Any]:
         
         _, metadata_analysis = analyze_pdf_metadata(pdf_path)
 
-        # Process PDF
-        pdf_result = process_pdf(pdf_path, image_processor=_process_scanned_page)
+        # Process PDF using wrapped scanned page callback
+        pdf_result = process_pdf(pdf_path, image_processor=lambda img: _process_scanned_page(img, document_type))
         
         if not pdf_result.get("success"):
             # Fallback mode: still return structural tampering analysis so UI can render.
@@ -812,6 +867,13 @@ def process_input(file_path: str) -> Dict[str, Any]:
             print(f"Error: {result['message']}")
     """
     
+def process_input(file_path: str, document_type: Optional[str] = None) -> Dict[str, Any]:
+    """
+    🔗 UNIFIED PIPELINE - Process ANY input file (image or PDF).
+    
+    Automatically detects file type and applies appropriate analysis pipeline.
+    """
+    
     print("\n" + "="*60)
     print("🔗 UNIFIED PIPELINE - Input Processing")
     print("="*60)
@@ -842,9 +904,9 @@ def process_input(file_path: str) -> Dict[str, Any]:
     # Route to appropriate pipeline
     try:
         if file_type == "pdf":
-            result = _process_pdf(file_path)
+            result = _process_pdf(file_path, document_type)
         elif file_type == "image":
-            result = _process_image(file_path)
+            result = _process_image(file_path, document_type)
         else:
             result = {
                 "status": "error",

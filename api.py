@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
@@ -62,7 +62,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
 @app.post("/predict")
-async def predict(file: UploadFile = File(...)):
+async def predict(file: UploadFile = File(...), document_type: str = Form("printed")):
     """
     Main prediction endpoint for MedForge.
     
@@ -91,20 +91,25 @@ async def predict(file: UploadFile = File(...)):
         print(f"✅ File saved successfully")
         
         # Call existing MedForge pipeline
-        print(f"🔄 Processing file...")
-        result = process_input(file_path)
+        print(f"🔄 Processing file in [{document_type.upper()}] mode...")
+        result = process_input(file_path, document_type)
         
         print(f"✅ Processing complete")
         
         # Convert all non-serializable types
         result = convert_to_serializable(result)
         
-        print(f"📤 Sending result to frontend\n")
+        # Debug printing for document type
+        doc_type = result.get("document_type", "unknown")
+        hw_prob = result.get("handwriting_probability", 0.0)
+        print(f"⚙️ Debug: document_type={doc_type}, handwriting_probability={hw_prob:.4f}")
         
-        # Optional: Clean up uploaded file after processing
-        if os.path.exists(file_path):
-            os.remove(file_path)
-            print(f"🗑️ Temporary file deleted")
+        # Temporarily disabled cleanup for debugging
+        # if os.path.exists(file_path):
+        #     os.remove(file_path)
+        #     print(f"🗑️ Temporary file deleted")
+        
+        print(f"📤 Sending result to frontend\n")
         
         return result
     

@@ -2,12 +2,28 @@
 
 from typing import Dict, Iterable, List, Optional
 
-FUSION_WEIGHTS = {
+FUSION_WEIGHTS_PDF = {
     "image": 0.3,
     "ocr": 0.2,
     "metadata": 0.35,
     "structure": 0.15,
 }
+
+FUSION_WEIGHTS_IMAGE_DIGITAL = {
+    "image": 0.70,
+    "ocr": 0.30,
+    "metadata": 0.0,
+    "structure": 0.0,
+}
+
+FUSION_WEIGHTS_IMAGE_HANDWRITTEN = {
+    "image": 0.80,
+    "ocr": 0.20,
+    "metadata": 0.0,
+    "structure": 0.0,
+}
+
+FUSION_WEIGHTS = FUSION_WEIGHTS_PDF
 
 NEUTRAL_SCORE = 0.5
 DEFAULT_THRESHOLD = 0.43

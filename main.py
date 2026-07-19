@@ -18,6 +18,12 @@ from PIL import Image, ImageChops, ImageEnhance
 import matplotlib.pyplot as plt
 import os
 
+from modules.handwriting_verification import (
+    DEFAULT_DISTANCE_THRESHOLD,
+    analyze_handwriting_consistency,
+    load_embedding_model,
+)
+
 # Import PDF processor module
 try:
     from pdf_processor import process_pdf, is_pdf_file
@@ -93,7 +99,7 @@ except Exception as e:
 # ====== LOAD EMBEDDING MODEL (NEW FEATURE) ======
 # Load Handwriting Embedding Model (MobileNetV2 - feature extractor)
 try:
-    models['embedding'] = load_model("models/medforge_embedding_model.h5")
+    models['embedding'] = load_embedding_model()
     print("✅ Embedding Model (Handwriting Feature Extractor) loaded successfully!")
 except Exception as e:
     print(f"⚠️  Error loading embedding model: {str(e)}")
@@ -126,116 +132,15 @@ def convert_to_ela(image_path, quality=90):
 
     return np.array(ela)
 
-# ====== EMBEDDING-BASED ANOMALY DETECTION FUNCTIONS (NEW FEATURE) ======
-
-def extract_patches(image, patch_size=64, stride=32):
-    """
-    Extract overlapping patches from an image.
-    
-    Args:
-        image: numpy array (H, W, 3)
-        patch_size: size of each patch (pixels)
-        stride: step size between patches
-    
-    Returns:
-        patches: list of patch arrays
-        patch_coords: list of (y, x) coordinates for each patch
-    """
-    patches = []
-    patch_coords = []
-    h, w = image.shape[:2]
-    
-    for y in range(0, h - patch_size + 1, stride):
-        for x in range(0, w - patch_size + 1, stride):
-            patch = image[y:y+patch_size, x:x+patch_size]
-            if patch.shape[:2] == (patch_size, patch_size):
-                patches.append(patch)
-                patch_coords.append((y, x))
-    
-    return patches, patch_coords
+# ====== HANDWRITING ANOMALY DETECTION ======
+# Inference delegates to modules/handwriting_verification.py which uses
+# models/embedding_model.keras via the layer-by-layer forward pass
+# (see _forward_to_embedding_vector) — required on TF 2.21 / Windows because
+# calling model.predict() / model(...) directly crashes when the Lambda
+# (l2_normalize) layer is present in the loaded model.
 
 
-def get_embedding_for_patch(patch, embedding_model):
-    """
-    Extract embedding vector for a single patch.
-    
-    Args:
-        patch: numpy array (patch_size, patch_size, 3)
-        embedding_model: loaded embedding model
-    
-    Returns:
-        embedding: 512-dimensional feature vector
-    """
-    if embedding_model is None:
-        return None
-    
-    # Resize to model input size (224x224)
-    patch_resized = cv2.resize(patch, (224, 224))
-    
-    # Normalize
-    patch_normalized = patch_resized / 255.0
-    
-    # Add batch dimension
-    patch_batch = np.expand_dims(patch_normalized, axis=0)
-    
-    # Extract embedding
-    embedding = embedding_model.predict(patch_batch, verbose=0)[0]
-    
-    return embedding
-
-
-def compute_stroke_heuristics(patch):
-    """
-    Compute stroke-based heuristics for anomaly detection.
-    
-    Analyzes:
-    1. Stroke thickness variation
-    2. Ink intensity inconsistency
-    3. Pixel density variation
-    
-    Args:
-        patch: numpy array (patch_size, patch_size, 3)
-    
-    Returns:
-        heuristic_score: float (0-1), normalized anomaly score
-    """
-    # Convert to grayscale
-    if len(patch.shape) == 3:
-        gray = cv2.cvtColor(patch.astype(np.uint8), cv2.COLOR_RGB2GRAY)
-    else:
-        gray = patch.astype(np.uint8)
-    
-    # Normalize to 0-1
-    gray_normalized = gray / 255.0
-    
-    # 1. Stroke thickness variation
-    # Use Laplacian to detect edges and variations
-    laplacian = cv2.Laplacian(gray, cv2.CV_64F)
-    thickness_variation = np.std(laplacian) / (np.mean(np.abs(laplacian)) + 1e-6)
-    thickness_score = min(thickness_variation / 5.0, 1.0)  # Normalize to 0-1
-    
-    # 2. Ink intensity inconsistency
-    # Variance in pixel values indicates inconsistency
-    intensity_variance = np.var(gray_normalized)
-    intensity_score = intensity_variance  # Already 0-1 range approximately
-    
-    # 3. Pixel density variation
-    # Look at local density patterns
-    kernel_size = 5
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
-    dilated = cv2.dilate(gray, kernel, iterations=1)
-    eroded = cv2.erode(gray, kernel, iterations=1)
-    
-    density_variation = np.std(dilated.astype(float) - eroded.astype(float))
-    density_score = min(density_variation / 50.0, 1.0)  # Normalize to 0-1
-    
-    # Combine heuristics: average of three scores
-    heuristic_score = (thickness_score + intensity_score + density_score) / 3.0
-    
-    return min(heuristic_score, 1.0)
-
-
-def detect_handwriting_anomalies(image_path, embedding_model, patch_size=64, stride=32, threshold=0.5):
+def detect_handwriting_anomalies(image_path, embedding_model, patch_size=64, stride=32, threshold=None):
     """
     Main function for embedding-based handwriting anomaly detection.
     
@@ -248,105 +153,40 @@ def detect_handwriting_anomalies(image_path, embedding_model, patch_size=64, str
     6. Combine scores
     
     Args:
-        image_path: path to prescription image
-        embedding_model: loaded embedding model
-        patch_size: size of patches
-        stride: step between patches
-        threshold: anomaly threshold
+    image_path: path to prescription image
+    embedding_model: loaded embedding model
+    patch_size: size of patches
+    stride: step between patches
+    threshold: anomaly threshold
     
     Returns:
-        anomalies: list of dicts with anomaly info
-        overall_score: float (0-1), overall anomaly score
-        patch_coords: list of patch coordinates
+    anomalies: list of dicts with anomaly info
+    overall_score: float (0-1), overall anomaly score
+    patch_coords: list of patch coordinates
     """
     if embedding_model is None:
         print("⚠️  Embedding model not available")
         return None, 0.0, None
-    
-    # Load image
-    img = cv2.imread(image_path)
-    if img is None:
-        print(f"❌ Cannot read image: {image_path}")
-        return None, 0.0, None
-    
-    img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    
-    # Extract patches
-    patches, patch_coords = extract_patches(img_rgb, patch_size=patch_size, stride=stride)
-    
-    if len(patches) == 0:
-        print("⚠️  No patches extracted from image")
-        return None, 0.0, None
-    
-    print(f"📍 Extracted {len(patches)} patches from image (64x64, 50% overlap)")
-    
-    # For very large images, sample patches to keep processing time reasonable
-    max_patches = 256  # Limit to 256 patches for speed
-    if len(patches) > max_patches:
-        print(f"⚠️  Image too large ({len(patches)} patches). Sampling {max_patches} patches...")
-        indices = np.linspace(0, len(patches) - 1, max_patches, dtype=int)
-        patches = [patches[i] for i in indices]
-        patch_coords = [patch_coords[i] for i in indices]
-    
-    print(f"🔄 Processing {len(patches)} patches with embedding model...")
-    
-    # Extract embeddings for all patches - BATCHED for speed
-    # Instead of calling predict() for each patch (slow), batch them
-    patches_resized = []
-    for patch in patches:
-        patch_resized = cv2.resize(patch, (224, 224))
-        patch_normalized = patch_resized / 255.0
-        patches_resized.append(patch_normalized)
-    
-    patches_batch = np.array(patches_resized)
-    
-    # Single batch prediction (much faster than per-patch predictions)
-    embeddings = embedding_model.predict(patches_batch, verbose=0)
-    
-    # Compute "normal" embedding (mean)
-    normal_embedding = np.mean(embeddings, axis=0)
-    
-    # Compute anomaly scores
-    print(f"🔍 Analyzing patches...")
-    anomalies = []
-    embedding_scores = []
-    heuristic_scores = []
-    
-    for i, (patch, embedding) in enumerate(zip(patches, embeddings)):
-        # Show progress every 50 patches
-        if (i + 1) % max(1, len(patches) // 10) == 0:
-            print(f"   Progress: {i + 1}/{len(patches)} patches analyzed...")
-        
-        # Embedding-based score: cosine similarity distance
-        similarity = np.dot(embedding, normal_embedding) / (
-            np.linalg.norm(embedding) * np.linalg.norm(normal_embedding) + 1e-6
-        )
-        # Convert similarity to anomaly score (1 - similarity, range 0-1)
-        embedding_score = 1.0 - max(similarity, 0)  # Ensure 0-1 range
-        embedding_scores.append(embedding_score)
-        
-        # Stroke heuristics score
-        heuristic_score = compute_stroke_heuristics(patch)
-        heuristic_scores.append(heuristic_score)
-        
-        # Combined score: 50% embedding + 50% heuristics
-        combined_score = 0.5 * embedding_score + 0.5 * heuristic_score
-        
-        # Only flag as anomaly if combined score exceeds threshold
-        if combined_score > threshold:
-            anomalies.append({
-                'patch_idx': i,
-                'coords': patch_coords[i],
-                'embedding_score': float(embedding_score),
-                'heuristic_score': float(heuristic_score),
-                'combined_score': float(combined_score)
-            })
-    
-    print(f"✅ Analysis complete: {len(anomalies)} anomalies detected")
-    
-    # Overall anomaly score: percentage of patches flagged as anomalies
-    overall_score = len(anomalies) / len(patches) if len(patches) > 0 else 0.0
-    
+
+    print("\n[HANDWRITING PIPELINE] Starting anomaly detection...")
+
+    # Keep the legacy call signature, but use the passed threshold if supplied,
+    # otherwise fall back to the calibrated DEFAULT_DISTANCE_THRESHOLD.
+    analysis = analyze_handwriting_consistency(
+        image_path,
+        model=embedding_model,
+        patch_size=patch_size,
+        stride=stride,
+        threshold=threshold if threshold is not None else DEFAULT_DISTANCE_THRESHOLD,
+    )
+
+    anomalies = analysis.get("anomalies")
+    overall_score = analysis.get("overall_score", 0.0)
+    patch_coords = analysis.get("patch_coords")
+
+    print(f"🔍 Handwriting analysis complete: {len(anomalies or [])} anomalies detected (from {len(patch_coords or [])} patches)")
+    print(f"[HANDWRITING PIPELINE] Completed successfully | Embedding Score={overall_score:.4f} | Anomalies={len(anomalies or [])}")
+
     return anomalies, overall_score, patch_coords
 
 
@@ -489,7 +329,7 @@ def process_image_from_pdf(img_path):
                     models['embedding'],
                     patch_size=64,
                     stride=32,
-                    threshold=0.5
+                    threshold=None
                 )
                 
                 if anomalies is not None:
@@ -581,7 +421,7 @@ def predict_image(img_path):
                 models['embedding'],
                 patch_size=64,
                 stride=32,
-                threshold=0.5
+                threshold=None
             )
             
             if anomalies is not None:

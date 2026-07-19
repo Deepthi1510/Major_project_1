@@ -20,12 +20,18 @@ def _mean_score(values) -> float:
     return float(np.mean(scores)) if scores else 0.5
 
 
-def analyze_image(image_path: str) -> Dict[str, object]:
+def analyze_image(image_path: str, document_type: Optional[str] = "printed") -> Dict[str, object]:
+    # Set handwriting mode based on explicitly chosen document_type
+    is_handwritten = (document_type == "handwritten")
+    print(f"🖼️  Image analysis running in [{document_type.upper() if document_type else 'PRINTED'}] mode")
+    
     result: Dict[str, object] = {
         "models": {},
         "anomalies": None,
         "heatmap_path": None,
         "image_score": 0.5,
+        "document_type": "handwritten" if is_handwritten else "printed",
+        "handwriting_probability": 1.0 if is_handwritten else 0.0
     }
 
     forgery_score: Optional[float] = None
@@ -41,9 +47,14 @@ def analyze_image(image_path: str) -> Dict[str, object]:
         result["models"]["forgery"] = None
 
     try:
-        comofod_score = predict_with_comofod_model(image_path)
-        if comofod_score is not None:
-            result["models"]["comofod"] = float(comofod_score)
+        if is_handwritten:
+            print("  ℹ️ Handwriting selected. Skipping CoMoFoD copy-move model.")
+            comofod_score = None
+            result["models"]["comofod"] = None
+        else:
+            comofod_score = predict_with_comofod_model(image_path)
+            if comofod_score is not None:
+                result["models"]["comofod"] = float(comofod_score)
     except Exception:
         result["models"]["comofod"] = None
 
@@ -54,7 +65,7 @@ def analyze_image(image_path: str) -> Dict[str, object]:
                 models["embedding"],
                 patch_size=64,
                 stride=32,
-                threshold=0.5,
+                threshold=None,
             )
             if embedding_score is not None:
                 result["models"]["embedding"] = float(embedding_score)

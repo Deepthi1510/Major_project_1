@@ -143,6 +143,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [activeSection, setActiveSection] = useState("overview");
+  const [docType, setDocType] = useState("printed");
 
   useEffect(() => {
     if (!file || !file.type.startsWith("image/")) {
@@ -327,6 +328,7 @@ function App() {
 
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("document_type", docType);
 
     setLoading(true);
     setError(null);
@@ -498,6 +500,32 @@ function App() {
                 >
                   Reset
                 </button>
+              </div>
+            </div>
+
+            <div className="mf-doc-type-selector">
+              <span className="mf-caption">Document Style</span>
+              <div className="mf-radio-group">
+                <label className={`mf-radio-option ${docType === "printed" ? "is-selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="document_type"
+                    value="printed"
+                    checked={docType === "printed"}
+                    onChange={() => setDocType("printed")}
+                  />
+                  <span>Printed / Digital</span>
+                </label>
+                <label className={`mf-radio-option ${docType === "handwritten" ? "is-selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="document_type"
+                    value="handwritten"
+                    checked={docType === "handwritten"}
+                    onChange={() => setDocType("handwritten")}
+                  />
+                  <span>Handwritten</span>
+                </label>
               </div>
             </div>
 

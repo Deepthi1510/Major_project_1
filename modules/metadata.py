@@ -2,12 +2,19 @@
 
 from typing import Dict, Tuple
 
-import fitz
+try:
+    import fitz
+    FITZ_AVAILABLE = True
+except ImportError:
+    FITZ_AVAILABLE = False
 
 from pdf_processor import extract_pdf_metadata, analyze_metadata
 
 
 def analyze_pdf_metadata(pdf_path: str) -> Tuple[Dict[str, object], Dict[str, object]]:
+    if not FITZ_AVAILABLE:
+        print("⚠️  PyMuPDF/fitz not available. Metadata analysis skipped.")
+        return {}, {}
     try:
         doc = fitz.open(pdf_path)
     except Exception:

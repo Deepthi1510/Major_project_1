@@ -63,6 +63,14 @@ except ImportError:
     PDF_TAMPERING_MODULE_AVAILABLE = False
     print("⚠️  Warning: pdf_tampering_analyzer.py module not available")
 
+# Drug detection and validation
+try:
+    from modules.drug_detection import analyze_prescription
+    DRUG_DETECTION_AVAILABLE = True
+except ImportError:
+    DRUG_DETECTION_AVAILABLE = False
+    print("⚠️  Warning: modules.drug_detection module not available")
+
 
 # ====== HELPER FUNCTIONS ======
 
@@ -913,6 +921,20 @@ def process_input(file_path: str, document_type: Optional[str] = None) -> Dict[s
                 "message": f"Unknown file type: {file_type}"
             }
         
+        # Safely invoke drug validation if OCR text is available
+        if DRUG_DETECTION_AVAILABLE and result.get("status") != "error" and result.get("ocr_text"):
+            try:
+                result["drug_analysis"] = analyze_prescription(result["ocr_text"])
+            except Exception as e:
+                print(f"⚠️  [Pipeline] Drug validation failed: {e}")
+                result["drug_analysis"] = {
+                    "drugs_found": [],
+                    "total_drugs_found": 0,
+                    "suspicious_count": 0,
+                    "overall_status": "SKIPPED",
+                    "recommendation": f"Drug analysis was skipped due to an error: {str(e)}"
+                }
+
         print("✅ Pipeline execution complete\n")
         return result
         

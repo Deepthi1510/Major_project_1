@@ -1109,3 +1109,32 @@
   accent-color: var(--mf-brand);
   cursor: pointer;
 }
+
+/* --- Drug Validation Custom Styling --- */
+.status-ok {
+  color: var(--mf-ok);
+  background-color: var(--mf-ok-soft);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.status-warn {
+  color: var(--mf-alert);
+  background-color: var(--mf-alert-soft);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.mf-chip.verified {
+  border-color: var(--mf-ok) !important;
+  color: var(--mf-ok) !important;
+  background-color: var(--mf-ok-soft) !important;
+}
+
+.mf-chip.warning {
+  border-color: var(--mf-alert) !important;
+  color: var(--mf-alert) !important;
+  background-color: var(--mf-alert-soft) !important;
+}

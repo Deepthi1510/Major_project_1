@@ -10,6 +10,7 @@ const SECTION_TITLES = {
   document: "Document Intelligence",
   evidence: "Evidence",
   explainability: "Explainability",
+  drugs: "Drug Validation",
   raw: "Raw Output",
 };
 
@@ -237,6 +238,10 @@ function App() {
       result.ocr_pdf_comparison
     ) {
       sections.push("explainability");
+    }
+
+    if (result.drug_analysis) {
+      sections.push("drugs");
     }
 
     sections.push("raw");
@@ -1157,6 +1162,90 @@ function App() {
                         )}
                       </article>
                     </div>
+                  </section>
+                )}
+
+                {activeSection === "drugs" && (
+                  <section className="mf-section">
+                    <h3>Drug Validation</h3>
+                    {result.drug_analysis ? (
+                      <div className="mf-stack">
+                        <article className="mf-block">
+                          <h4>Verification Status Summary</h4>
+                          <div className="mf-anomaly-grid">
+                            <p>
+                              <span>Overall Status</span>
+                              <strong className={result.drug_analysis.overall_status === "VERIFIED" ? "status-ok" : "status-warn"}>
+                                {result.drug_analysis.overall_status}
+                              </strong>
+                            </p>
+                            <p>
+                              <span>Medicines Scanned</span>
+                              <strong>{result.drug_analysis.total_drugs_found}</strong>
+                            </p>
+                            <p>
+                              <span>Flagged Warnings</span>
+                              <strong>{result.drug_analysis.suspicious_count}</strong>
+                            </p>
+                          </div>
+                          <p style={{ marginTop: "0.65rem", fontWeight: "500" }}>
+                            {result.drug_analysis.recommendation}
+                          </p>
+                        </article>
+
+                        {result.drug_analysis.drugs_found.map((drug, index) => (
+                          <article key={`drug-${index}`} className="mf-block">
+                            <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.45rem" }}>
+                              <h4 style={{ margin: 0 }}>{drug.name_as_written}</h4>
+                              <span className={`mf-chip ${drug.flags.includes("VERIFIED") ? "verified" : "warning"}`}>
+                                {drug.flags.join(", ")}
+                              </span>
+                            </header>
+                            <div className="mf-overview-grid" style={{ marginBottom: "0.45rem" }}>
+                              <article>
+                                <span>Chemical Name</span>
+                                <strong>{drug.original_db_name || "N/A"}</strong>
+                              </article>
+                              <article>
+                                <span>Therapeutic Category</span>
+                                <strong>{drug.therapeutic_class || "N/A"}</strong>
+                              </article>
+                              <article>
+                                <span>Source</span>
+                                <strong>{drug.detection_source} ({Math.round(drug.confidence * 100)}% conf)</strong>
+                              </article>
+                            </div>
+                            
+                            <div className="mf-anomaly-grid" style={{ marginBottom: "0.45rem" }}>
+                              <p>
+                                <span>Prescribed Strength</span>
+                                <strong>{drug.strength.raw || "N/A"}</strong>
+                              </p>
+                              <p>
+                                <span>Standard Formulations</span>
+                                <strong>
+                                  {drug.known_strengths_in_db.length > 0 
+                                    ? drug.known_strengths_in_db.map(s => `${s}mg`).join(", ") 
+                                    : "None Recorded"}
+                                </strong>
+                              </p>
+                              <p>
+                                <span>Frequency</span>
+                                <strong>{drug.frequency.raw || "N/A"}</strong>
+                              </p>
+                            </div>
+
+                            <ul className="mf-note-list" style={{ marginTop: "0.45rem" }}>
+                              {drug.evidence.map((ev, evIdx) => (
+                                <li key={`ev-${index}-${evIdx}`}>{ev}</li>
+                              ))}
+                            </ul>
+                          </article>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mf-muted">No validation data available.</p>
+                    )}
                   </section>
                 )}
 
